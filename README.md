@@ -126,6 +126,15 @@ This is an educational demonstration project. It uses in-memory storage for user
 
 For production use, integrate a persistent database and implement additional security measures.
 
+
+## ☁️ Hosting & Deployment
+
+This project is hosted on [Render](https://render.com/).
+
+- **Live Application:** https://jwt-student-app-1.onrender.com
+- **Backend Service:** https://jwt-student-app-804d.onrender.com
+- **Hosting Platform:** [Render Dashboard](https://dashboard.render.com/)
+
 ---
 
 **Developed as a Full-Stack Web Development Project.**
