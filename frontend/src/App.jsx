@@ -1,6 +1,7 @@
 
 import React, { useState } from "react";
 import axios from "axios";
+import Swal from "sweetalert2";
 import "./App.css";
 
 // Backend API URL
@@ -9,6 +10,7 @@ const API = "https://jwt-student-app-804d.onrender.com/api";
 function App() {
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
+
     const [token, setToken] = useState(
         localStorage.getItem("token") || ""
     );
@@ -18,50 +20,46 @@ function App() {
     const [course, setCourse] = useState("");
     const [message, setMessage] = useState("");
 
-    // Handle API errors
+    // Error message helper
     const getErrorMessage = (error, fallback) => {
-        if (error.response) {
-            return error.response.data?.message || fallback;
-        }
-
-        if (error.request) {
-            return "Unable to connect to the server. Please try again.";
-        }
-
-        return fallback;
+        return (
+            error.response?.data?.message ||
+            error.message ||
+            fallback
+        );
     };
 
     // Login
     const handleLogin = async (e) => {
         e.preventDefault();
-        setMessage("Logging in...");
 
         try {
             const response = await axios.post(
                 `${API}/login`,
-                { username, password }
+                {
+                    username: username.trim(),
+                    password
+                }
             );
 
             const receivedToken = response.data.token;
 
-            if (!receivedToken) {
-                throw new Error("Authentication token was not received.");
-            }
-
             localStorage.setItem("token", receivedToken);
             setToken(receivedToken);
-            setPassword("");
             setMessage("Login successful!");
+
+            setPassword("");
 
             await fetchStudents(receivedToken);
 
         } catch (error) {
+            console.error("Login error:", error);
+
             setMessage(
-                error.response
-                    ? getErrorMessage(error, "Login failed")
-                    : error.message === "Authentication token was not received."
-                        ? error.message
-                        : getErrorMessage(error, "Login failed")
+                getErrorMessage(
+                    error,
+                    "Login failed. Please check your connection."
+                )
             );
         }
     };
@@ -81,20 +79,56 @@ function App() {
             setStudents(response.data.students || []);
 
         } catch (error) {
+            console.error("Fetch students error:", error);
+
             setMessage(
-                getErrorMessage(error, "Unable to fetch students")
+                getErrorMessage(
+                    error,
+                    "Unable to fetch students."
+                )
             );
         }
     };
 
-    // Add student
+    // Add student with duplicate checking
     const addStudent = async (e) => {
         e.preventDefault();
+
+        const studentName = name.trim();
+        const studentCourse = course.trim();
+
+        if (!studentName || !studentCourse) {
+            return;
+        }
+
+        // Check for duplicate name and course
+        const duplicate = students.some(
+            (student) =>
+                student.name.trim().toLowerCase() ===
+                    studentName.toLowerCase() &&
+                student.course.trim().toLowerCase() ===
+                    studentCourse.toLowerCase()
+        );
+
+        if (duplicate) {
+            Swal.fire({
+                icon: "warning",
+                title: "Duplicate Student!",
+                text: "A student with this name and course already exists.",
+                confirmButtonText: "Got it",
+                confirmButtonColor: "#e65c00"
+            });
+
+            return;
+        }
 
         try {
             await axios.post(
                 `${API}/students`,
-                { name, course },
+                {
+                    name: studentName,
+                    course: studentCourse
+                },
                 {
                     headers: {
                         Authorization: `Bearer ${token}`
@@ -104,19 +138,50 @@ function App() {
 
             setName("");
             setCourse("");
-            setMessage("Student added successfully!");
+            setMessage("");
 
             await fetchStudents();
 
+            Swal.fire({
+                icon: "success",
+                title: "Student Added!",
+                text: "Student details saved successfully.",
+                confirmButtonColor: "#198754",
+                timer: 1800,
+                showConfirmButton: false
+            });
+
         } catch (error) {
-            setMessage(
-                getErrorMessage(error, "Unable to add student")
-            );
+            console.error("Add student error:", error);
+
+            Swal.fire({
+                icon: "error",
+                title: "Unable to Add Student",
+                text: getErrorMessage(
+                    error,
+                    "Something went wrong while adding the student."
+                ),
+                confirmButtonColor: "#d33"
+            });
         }
     };
 
     // Delete student
     const deleteStudent = async (id) => {
+        const result = await Swal.fire({
+            icon: "warning",
+            title: "Delete Student?",
+            text: "This action cannot be undone.",
+            showCancelButton: true,
+            confirmButtonText: "Yes, delete",
+            cancelButtonText: "Cancel",
+            confirmButtonColor: "#d33"
+        });
+
+        if (!result.isConfirmed) {
+            return;
+        }
+
         try {
             await axios.delete(
                 `${API}/students/${id}`,
@@ -127,13 +192,27 @@ function App() {
                 }
             );
 
-            setMessage("Student deleted successfully!");
             await fetchStudents();
 
+            Swal.fire({
+                icon: "success",
+                title: "Deleted!",
+                text: "Student deleted successfully.",
+                timer: 1500,
+                showConfirmButton: false
+            });
+
         } catch (error) {
-            setMessage(
-                getErrorMessage(error, "Delete failed")
-            );
+            console.error("Delete student error:", error);
+
+            Swal.fire({
+                icon: "error",
+                title: "Delete Failed",
+                text: getErrorMessage(
+                    error,
+                    "Unable to delete student."
+                )
+            });
         }
     };
 
@@ -167,7 +246,9 @@ function App() {
                         type="text"
                         placeholder="Username"
                         value={username}
-                        onChange={(e) => setUsername(e.target.value)}
+                        onChange={(e) =>
+                            setUsername(e.target.value)
+                        }
                         required
                     />
 
@@ -175,7 +256,9 @@ function App() {
                         type="password"
                         placeholder="Password"
                         value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        onChange={(e) =>
+                            setPassword(e.target.value)
+                        }
                         required
                     />
 
@@ -201,27 +284,50 @@ function App() {
                         Get Students
                     </button>
 
-                    <form onSubmit={addStudent} className="add-form">
+                    <form
+                        onSubmit={addStudent}
+                        className="add-form"
+                    >
 
                         <h3>Add New Student</h3>
 
                         <input
+                            type="text"
                             placeholder="Student Name"
                             value={name}
-                            onChange={(e) => setName(e.target.value)}
+                            onChange={(e) =>
+                                setName(e.target.value)
+                            }
                             required
                         />
 
                         <input
+                            type="text"
                             placeholder="Course"
                             value={course}
-                            onChange={(e) => setCourse(e.target.value)}
+                            onChange={(e) =>
+                                setCourse(e.target.value)
+                            }
                             required
                         />
 
-                        <button type="submit">
-                            Add Student
-                        </button>
+                        <div className="form-buttons">
+
+                            <button type="submit">
+                                Add Student
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setName("");
+                                    setCourse("");
+                                }}
+                            >
+                                Clear
+                            </button>
+
+                        </div>
 
                     </form>
 
@@ -245,12 +351,16 @@ function App() {
                                 <tr key={student.id}>
 
                                     <td>{student.id}</td>
+
                                     <td>{student.name}</td>
+
                                     <td>{student.course}</td>
 
                                     <td>
                                         <button
-                                            onClick={() => deleteStudent(student.id)}
+                                            onClick={() =>
+                                                deleteStudent(student.id)
+                                            }
                                         >
                                             Delete
                                         </button>
