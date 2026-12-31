@@ -22,7 +22,7 @@ function App() {
 
         try {
             const response = await axios.post(
-                `${API}/login`,
+                `${API}/api/login`,
                 { username, password }
             );
 
@@ -44,7 +44,7 @@ function App() {
     const fetchStudents = async (jwtToken = token) => {
         try {
             const response = await axios.get(
-                `${API}/students`,
+                `${API}/api/students`,
                 {
                     headers: {
                         Authorization: `Bearer ${jwtToken}`
@@ -67,7 +67,7 @@ function App() {
 
         try {
             await axios.post(
-                `${API}/students`,
+                `${API}/api/students`,
                 { name, course },
                 {
                     headers: {
@@ -92,7 +92,7 @@ function App() {
     const deleteStudent = async (id) => {
         try {
             await axios.delete(
-                `${API}/students/${id}`,
+                `${API}/api/students/${id}`,
                 {
                     headers: {
                         Authorization: `Bearer ${token}`
