@@ -1,5 +1,5 @@
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import Swal from "sweetalert2";
 import "./App.css";
@@ -58,6 +58,7 @@ function App() {
         setCourse("");
         setSearch("");
         setMessage("");
+        setShowPassword(false);
     };
 
     const handleExpiredSession = async () => {
@@ -96,7 +97,7 @@ function App() {
             }
 
             setMessage(
-                getErrorMessage(error, "Unable to fetch students.")
+                getErrorMessage(error, "Unable to fetch student records.")
             );
 
             return false;
@@ -104,6 +105,18 @@ function App() {
             setFetchLoading(false);
         }
     };
+
+    // Restore student records when a saved session is present.
+    useEffect(() => {
+        const savedToken = localStorage.getItem("token");
+
+        if (savedToken) {
+            fetchStudents(savedToken);
+        }
+
+        // Run only when the application first loads.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const handleLogin = async (e) => {
         e.preventDefault();
@@ -130,7 +143,9 @@ function App() {
             const receivedToken = response.data.token;
 
             if (!receivedToken) {
-                throw new Error("The server did not return an authentication token.");
+                throw new Error(
+                    "The server did not return an authentication token."
+                );
             }
 
             localStorage.setItem("token", receivedToken);
@@ -182,8 +197,10 @@ function App() {
 
         const duplicate = students.some(
             (student) =>
-                student.name.trim().toLowerCase() === studentName.toLowerCase() &&
-                student.course.trim().toLowerCase() === studentCourse.toLowerCase()
+                String(student.name || "").trim().toLowerCase() ===
+                    studentName.toLowerCase() &&
+                String(student.course || "").trim().toLowerCase() ===
+                    studentCourse.toLowerCase()
         );
 
         if (duplicate) {
@@ -317,15 +334,45 @@ function App() {
         if (!query) return students;
 
         return students.filter((student) =>
-            student.name.toLowerCase().includes(query) ||
-            student.course.toLowerCase().includes(query)
+            String(student.name || "").toLowerCase().includes(query) ||
+            String(student.course || "").toLowerCase().includes(query)
         );
     }, [students, search]);
 
-    const uniqueCourses = useMemo(
-        () => new Set(students.map((student) => student.course.toLowerCase())).size,
-        [students]
-    );
+    const courseBreakdown = useMemo(() => {
+        const counts = {};
+
+        students.forEach((student) => {
+            const label = String(student.course || "Unspecified").trim();
+            counts[label] = (counts[label] || 0) + 1;
+        });
+
+        return Object.entries(counts)
+            .map(([label, count]) => ({
+                label,
+                count,
+                percentage: students.length
+                    ? Math.round((count / students.length) * 100)
+                    : 0
+            }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 5);
+    }, [students]);
+
+    const uniqueCourses = courseBreakdown.length
+        ? new Set(
+            students.map((student) =>
+                String(student.course || "Unspecified").trim().toLowerCase()
+            )
+        ).size
+        : 0;
+
+    const today = new Date().toLocaleDateString("en-IN", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+    });
 
     const scrollToSection = (section) => {
         document.getElementById(section)?.scrollIntoView({
@@ -337,21 +384,25 @@ function App() {
     if (!token) {
         return (
             <main className="auth-page">
-                <div className="auth-glow auth-glow-one" />
-                <div className="auth-glow auth-glow-two" />
+                <div className="auth-orb auth-orb-one" />
+                <div className="auth-orb auth-orb-two" />
+                <div className="auth-grid" />
 
                 <section className="auth-card">
-                    <div className="brand-mark">S</div>
-
-                    <div className="auth-brand">
-                        <span>STUDENT</span>
-                        <span className="brand-light">OS</span>
+                    <div className="auth-brand-row">
+                        <div className="brand-mark">S</div>
+                        <div className="auth-brand">
+                            STUDENT<span>OS</span>
+                        </div>
                     </div>
 
                     <div className="auth-heading">
                         <span className="eyebrow">SECURE ADMINISTRATION</span>
-                        <h1>Welcome back.</h1>
-                        <p>Sign in to access your student management workspace.</p>
+                        <h1>Welcome<br />back.</h1>
+                        <p>
+                            Your student management workspace,
+                            ready when you are.
+                        </p>
                     </div>
 
                     <form onSubmit={handleLogin} className="auth-form">
@@ -428,7 +479,7 @@ function App() {
                         onClick={() => scrollToSection("overview")}
                     >
                         <span className="nav-icon">◫</span>
-                        Overview
+                        <span>Overview</span>
                     </button>
 
                     <button
@@ -436,7 +487,7 @@ function App() {
                         onClick={() => scrollToSection("students")}
                     >
                         <span className="nav-icon">▤</span>
-                        Students
+                        <span>Students</span>
                         <span className="nav-count">{students.length}</span>
                     </button>
                 </nav>
@@ -444,7 +495,7 @@ function App() {
                 <div className="sidebar-bottom">
                     <div className="sidebar-security">
                         <div className="security-icon">⌑</div>
-                        <div>
+                        <div className="security-copy">
                             <strong>Secure session</strong>
                             <span>JWT authenticated</span>
                         </div>
@@ -480,30 +531,55 @@ function App() {
                     <div className="topbar-right">
                         <div className="live-indicator">
                             <span className="status-dot" />
-                            System online
+                            All systems operational
                         </div>
                         <div className="topbar-avatar">
                             {(username || "A").charAt(0).toUpperCase()}
                         </div>
+                        <button
+                            className="topbar-logout"
+                            onClick={logout}
+                            title="Log out"
+                            aria-label="Log out"
+                        >
+                            ↗
+                        </button>
                     </div>
                 </header>
 
                 <div className="page-content">
-                    <section className="welcome-section" id="overview">
-                        <div>
+                    <section className="hero-section" id="overview">
+                        <div className="hero-copy">
                             <span className="eyebrow">YOUR WORKSPACE</span>
-                            <h1>Dashboard</h1>
-                            <p>Here's what's happening with your student records.</p>
+                            <h1>
+                                Good to see you,
+                                <span> {username || "Administrator"}.</span>
+                            </h1>
+                            <p>
+                                Your student records, courses and workspace
+                                activity at a glance.
+                            </p>
+                            <div className="hero-meta">
+                                <span className="hero-meta-icon">◷</span>
+                                {today}
+                            </div>
                         </div>
 
-                        <button
-                            className="secondary-button refresh-button"
-                            onClick={() => fetchStudents()}
-                            disabled={fetchLoading}
-                        >
-                            <span className={fetchLoading ? "spin" : ""}>↻</span>
-                            {fetchLoading ? "Refreshing" : "Refresh data"}
-                        </button>
+                        <div className="hero-actions">
+                            <div className="hero-status">
+                                <span className="status-dot" />
+                                Workspace active
+                            </div>
+                            <button
+                                className="secondary-button refresh-button"
+                                onClick={() => fetchStudents()}
+                                disabled={fetchLoading}
+                            >
+                                <span className={fetchLoading ? "spin" : ""}>↻</span>
+                                {fetchLoading ? "Refreshing" : "Refresh data"}
+                            </button>
+                        </div>
+                        <div className="hero-decoration">S</div>
                     </section>
 
                     {message && (
@@ -514,14 +590,28 @@ function App() {
                         </div>
                     )}
 
+                    <div className="section-heading">
+                        <div>
+                            <span className="eyebrow">AT A GLANCE</span>
+                            <h2>Overview</h2>
+                        </div>
+                        <span className="section-note">Live record summary</span>
+                    </div>
+
                     <section className="stats-grid">
-                        <article className="stat-card">
+                        <article className="stat-card stat-primary">
                             <div className="stat-top">
                                 <span>Total students</span>
                                 <span className="stat-icon purple">♙</span>
                             </div>
                             <div className="stat-value">{students.length}</div>
-                            <div className="stat-caption">Registered student records</div>
+                            <div className="stat-bottom">
+                                <span className="stat-caption">
+                                    Registered student records
+                                </span>
+                                <span className="stat-trend">01</span>
+                            </div>
+                            <div className="stat-accent-line" />
                         </article>
 
                         <article className="stat-card">
@@ -530,7 +620,13 @@ function App() {
                                 <span className="stat-icon blue">▤</span>
                             </div>
                             <div className="stat-value">{uniqueCourses}</div>
-                            <div className="stat-caption">Unique courses represented</div>
+                            <div className="stat-bottom">
+                                <span className="stat-caption">
+                                    Unique courses represented
+                                </span>
+                                <span className="stat-trend">02</span>
+                            </div>
+                            <div className="stat-accent-line blue-line" />
                         </article>
 
                         <article className="stat-card">
@@ -539,15 +635,105 @@ function App() {
                                 <span className="stat-icon green">⌕</span>
                             </div>
                             <div className="stat-value">{filteredStudents.length}</div>
-                            <div className="stat-caption">Records matching your search</div>
+                            <div className="stat-bottom">
+                                <span className="stat-caption">
+                                    Matching student records
+                                </span>
+                                <span className="stat-trend">03</span>
+                            </div>
+                            <div className="stat-accent-line green-line" />
                         </article>
                     </section>
+
+                    <section className="insights-grid">
+                        <article className="panel distribution-panel">
+                            <div className="panel-heading">
+                                <div>
+                                    <span className="eyebrow">ACADEMIC OVERVIEW</span>
+                                    <h2>Course distribution</h2>
+                                    <p>How student records are spread across courses.</p>
+                                </div>
+                                <span className="panel-icon">◉</span>
+                            </div>
+
+                            {courseBreakdown.length > 0 ? (
+                                <div className="course-breakdown">
+                                    {courseBreakdown.map((item, index) => (
+                                        <div className="course-row" key={item.label}>
+                                            <div className="course-row-top">
+                                                <div className="course-label">
+                                                    <span className={`course-dot course-dot-${index + 1}`} />
+                                                    <strong>{item.label}</strong>
+                                                </div>
+                                                <span className="course-count">
+                                                    {item.count}
+                                                    <span> / {students.length}</span>
+                                                </span>
+                                            </div>
+                                            <div className="course-track">
+                                                <div
+                                                    className={`course-fill course-fill-${index + 1}`}
+                                                    style={{ width: `${item.percentage}%` }}
+                                                />
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="distribution-empty">
+                                    <span>◉</span>
+                                    <strong>No course data yet</strong>
+                                    <p>Add student records to see the distribution.</p>
+                                </div>
+                            )}
+                        </article>
+
+                        <article className="panel quick-panel">
+                            <div className="panel-heading">
+                                <div>
+                                    <span className="eyebrow">QUICK ACTION</span>
+                                    <h2>Build your directory</h2>
+                                    <p>Keep your student records organised.</p>
+                                </div>
+                                <span className="panel-icon">✳</span>
+                            </div>
+
+                            <div className="quick-stat">
+                                <div className="quick-stat-number">
+                                    {students.length.toString().padStart(2, "0")}
+                                </div>
+                                <div>
+                                    <strong>Student records</strong>
+                                    <span>Currently in your directory</span>
+                                </div>
+                            </div>
+
+                            <button
+                                className="quick-action-button"
+                                onClick={() => scrollToSection("add-student")}
+                            >
+                                <span>＋</span>
+                                Add a new student
+                                <span className="quick-arrow">↗</span>
+                            </button>
+                        </article>
+                    </section>
+
+                    <div className="section-heading directory-heading">
+                        <div>
+                            <span className="eyebrow">MANAGE RECORDS</span>
+                            <h2>Your directory</h2>
+                        </div>
+                        <span className="section-note">
+                            {students.length} total records
+                        </span>
+                    </div>
 
                     <section className="workspace-grid">
                         <div className="panel student-panel" id="students">
                             <div className="panel-heading">
                                 <div>
-                                    <span className="eyebrow">RECORDS</span>
+                                    <span className="eyebrow">STUDENT DATABASE</span>
                                     <h2>Student directory</h2>
                                     <p>Manage and review your registered students.</p>
                                 </div>
@@ -561,7 +747,7 @@ function App() {
                                     <span>⌕</span>
                                     <input
                                         type="text"
-                                        placeholder="Search students or courses..."
+                                        placeholder="Search by student or course..."
                                         value={search}
                                         onChange={(e) => setSearch(e.target.value)}
                                         aria-label="Search students"
@@ -585,12 +771,12 @@ function App() {
                                     <div className="empty-icon">▤</div>
                                     <h3>
                                         {students.length === 0
-                                            ? "No students yet"
+                                            ? "Your directory is empty"
                                             : "No matching records"}
                                     </h3>
                                     <p>
                                         {students.length === 0
-                                            ? "Add your first student using the form."
+                                            ? "Add your first student to get started."
                                             : "Try another name or course."}
                                     </p>
                                 </div>
@@ -611,7 +797,9 @@ function App() {
                                                     <td>
                                                         <div className="student-identity">
                                                             <div className="student-avatar">
-                                                                {student.name.charAt(0).toUpperCase()}
+                                                                {String(student.name || "?")
+                                                                    .charAt(0)
+                                                                    .toUpperCase()}
                                                             </div>
                                                             <strong>{student.name}</strong>
                                                         </div>
@@ -655,7 +843,7 @@ function App() {
                             </div>
                         </div>
 
-                        <aside className="panel add-panel">
+                        <aside className="panel add-panel" id="add-student">
                             <div className="panel-heading">
                                 <div>
                                     <span className="eyebrow">NEW ENTRY</span>
@@ -691,7 +879,7 @@ function App() {
                                     type="submit"
                                     disabled={addLoading}
                                 >
-                                    {addLoading ? "Adding student..." : "Add student"}
+                                    {addLoading ? "Adding student..." : "Create record"}
                                     <span>＋</span>
                                 </button>
 
@@ -710,14 +898,22 @@ function App() {
 
                             <div className="form-note">
                                 <span>ⓘ</span>
-                                Student names and courses are checked for duplicates before submission.
+                                Duplicate names within the same course are checked before submission.
                             </div>
                         </aside>
                     </section>
 
                     <footer className="app-footer">
-                        <span>STUDENT OS <span className="footer-separator">/</span> MANAGEMENT CONSOLE</span>
-                        <span>Secure student management <span className="footer-dot">•</span> JWT authentication</span>
+                        <span>
+                            STUDENT OS
+                            <span className="footer-separator"> / </span>
+                            MANAGEMENT CONSOLE
+                        </span>
+                        <span>
+                            Secure student management
+                            <span className="footer-dot"> • </span>
+                            JWT authentication
+                        </span>
                     </footer>
                 </div>
             </main>
