@@ -1,96 +1,170 @@
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import axios from "axios";
 import Swal from "sweetalert2";
 import "./App.css";
 
-// Backend API URL
 const API = "https://jwt-student-app-804d.onrender.com/api";
+
+const showAlert = (options) =>
+    Swal.fire({
+        confirmButtonColor: "#8978f5",
+        ...options
+    });
 
 function App() {
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
-
+    const [showPassword, setShowPassword] = useState(false);
     const [token, setToken] = useState(
-        localStorage.getItem("token") || ""
+        () => localStorage.getItem("token") || ""
     );
 
     const [students, setStudents] = useState([]);
     const [name, setName] = useState("");
     const [course, setCourse] = useState("");
+    const [search, setSearch] = useState("");
+
+    const [loginLoading, setLoginLoading] = useState(false);
+    const [fetchLoading, setFetchLoading] = useState(false);
+    const [addLoading, setAddLoading] = useState(false);
+    const [deletingId, setDeletingId] = useState(null);
     const [message, setMessage] = useState("");
 
-    // Error message helper
     const getErrorMessage = (error, fallback) => {
-        return (
-            error.response?.data?.message ||
-            error.message ||
-            fallback
-        );
-    };
-
-    // Login
-    const handleLogin = async (e) => {
-        e.preventDefault();
-
-        try {
-            const response = await axios.post(
-                `${API}/login`,
-                {
-                    username: username.trim(),
-                    password
-                }
-            );
-
-            const receivedToken = response.data.token;
-
-            localStorage.setItem("token", receivedToken);
-            setToken(receivedToken);
-            setMessage("Login successful!");
-
-            setPassword("");
-
-            await fetchStudents(receivedToken);
-
-        } catch (error) {
-            console.error("Login error:", error);
-
-            setMessage(
-                getErrorMessage(
-                    error,
-                    "Login failed. Please check your connection."
-                )
-            );
+        if (error.response) {
+            return error.response.data?.message || fallback;
         }
+
+        if (error.request) {
+            return "Unable to reach the server. Please try again.";
+        }
+
+        return error.message || fallback;
     };
 
-    // Fetch students
+    const authConfig = (jwtToken = token) => ({
+        headers: {
+            Authorization: `Bearer ${jwtToken}`
+        }
+    });
+
+    const clearSession = () => {
+        localStorage.removeItem("token");
+        setToken("");
+        setStudents([]);
+        setPassword("");
+        setName("");
+        setCourse("");
+        setSearch("");
+        setMessage("");
+    };
+
+    const handleExpiredSession = async () => {
+        clearSession();
+
+        await showAlert({
+            icon: "warning",
+            title: "Session expired",
+            text: "Please log in again to continue."
+        });
+    };
+
     const fetchStudents = async (jwtToken = token) => {
         try {
+            setFetchLoading(true);
+
             const response = await axios.get(
                 `${API}/students`,
-                {
-                    headers: {
-                        Authorization: `Bearer ${jwtToken}`
-                    }
-                }
+                authConfig(jwtToken)
             );
 
-            setStudents(response.data.students || []);
+            setStudents(
+                Array.isArray(response.data.students)
+                    ? response.data.students
+                    : []
+            );
 
+            setMessage("");
+            return true;
         } catch (error) {
             console.error("Fetch students error:", error);
 
+            if ([401, 403].includes(error.response?.status)) {
+                await handleExpiredSession();
+                return false;
+            }
+
             setMessage(
-                getErrorMessage(
-                    error,
-                    "Unable to fetch students."
-                )
+                getErrorMessage(error, "Unable to fetch students.")
             );
+
+            return false;
+        } finally {
+            setFetchLoading(false);
         }
     };
 
-    // Add student with duplicate checking
+    const handleLogin = async (e) => {
+        e.preventDefault();
+
+        const cleanUsername = username.trim();
+
+        if (!cleanUsername || !password) {
+            await showAlert({
+                icon: "warning",
+                title: "Missing credentials",
+                text: "Please enter both your username and password."
+            });
+            return;
+        }
+
+        try {
+            setLoginLoading(true);
+
+            const response = await axios.post(`${API}/login`, {
+                username: cleanUsername,
+                password
+            });
+
+            const receivedToken = response.data.token;
+
+            if (!receivedToken) {
+                throw new Error("The server did not return an authentication token.");
+            }
+
+            localStorage.setItem("token", receivedToken);
+            setToken(receivedToken);
+            setUsername(cleanUsername);
+            setPassword("");
+
+            const fetched = await fetchStudents(receivedToken);
+
+            if (!fetched) return;
+
+            await showAlert({
+                icon: "success",
+                title: "Welcome back!",
+                text: "You have successfully signed in.",
+                timer: 1500,
+                showConfirmButton: false
+            });
+        } catch (error) {
+            console.error("Login error:", error);
+
+            await showAlert({
+                icon: "error",
+                title: "Login failed",
+                text: getErrorMessage(
+                    error,
+                    "Please check your credentials and try again."
+                )
+            });
+        } finally {
+            setLoginLoading(false);
+        }
+    };
+
     const addStudent = async (e) => {
         e.preventDefault();
 
@@ -98,286 +172,555 @@ function App() {
         const studentCourse = course.trim();
 
         if (!studentName || !studentCourse) {
+            await showAlert({
+                icon: "warning",
+                title: "Missing information",
+                text: "Please enter both the student's name and course."
+            });
             return;
         }
 
-        // Check for duplicate name and course
         const duplicate = students.some(
             (student) =>
-                student.name.trim().toLowerCase() ===
-                    studentName.toLowerCase() &&
-                student.course.trim().toLowerCase() ===
-                    studentCourse.toLowerCase()
+                student.name.trim().toLowerCase() === studentName.toLowerCase() &&
+                student.course.trim().toLowerCase() === studentCourse.toLowerCase()
         );
 
         if (duplicate) {
-            Swal.fire({
+            await showAlert({
                 icon: "warning",
-                title: "Duplicate Student!",
-                text: "A student with this name and course already exists.",
-                confirmButtonText: "Got it",
-                confirmButtonColor: "#e65c00"
+                title: "Duplicate student",
+                text: "This student already exists in the selected course."
             });
-
             return;
         }
 
         try {
+            setAddLoading(true);
+
             await axios.post(
                 `${API}/students`,
                 {
                     name: studentName,
                     course: studentCourse
                 },
-                {
-                    headers: {
-                        Authorization: `Bearer ${token}`
-                    }
-                }
+                authConfig()
             );
 
             setName("");
             setCourse("");
-            setMessage("");
 
-            await fetchStudents();
+            const refreshed = await fetchStudents();
 
-            Swal.fire({
+            if (!refreshed) return;
+
+            await showAlert({
                 icon: "success",
-                title: "Student Added!",
-                text: "Student details saved successfully.",
-                confirmButtonColor: "#198754",
-                timer: 1800,
-                showConfirmButton: false
-            });
-
-        } catch (error) {
-            console.error("Add student error:", error);
-
-            Swal.fire({
-                icon: "error",
-                title: "Unable to Add Student",
-                text: getErrorMessage(
-                    error,
-                    "Something went wrong while adding the student."
-                ),
-                confirmButtonColor: "#d33"
-            });
-        }
-    };
-
-    // Delete student
-    const deleteStudent = async (id) => {
-        const result = await Swal.fire({
-            icon: "warning",
-            title: "Delete Student?",
-            text: "This action cannot be undone.",
-            showCancelButton: true,
-            confirmButtonText: "Yes, delete",
-            cancelButtonText: "Cancel",
-            confirmButtonColor: "#d33"
-        });
-
-        if (!result.isConfirmed) {
-            return;
-        }
-
-        try {
-            await axios.delete(
-                `${API}/students/${id}`,
-                {
-                    headers: {
-                        Authorization: `Bearer ${token}`
-                    }
-                }
-            );
-
-            await fetchStudents();
-
-            Swal.fire({
-                icon: "success",
-                title: "Deleted!",
-                text: "Student deleted successfully.",
+                title: "Student added",
+                text: "The student record has been saved.",
                 timer: 1500,
                 showConfirmButton: false
             });
-
         } catch (error) {
-            console.error("Delete student error:", error);
+            console.error("Add student error:", error);
 
-            Swal.fire({
+            if ([401, 403].includes(error.response?.status)) {
+                await handleExpiredSession();
+                return;
+            }
+
+            await showAlert({
                 icon: "error",
-                title: "Delete Failed",
-                text: getErrorMessage(
-                    error,
-                    "Unable to delete student."
-                )
+                title: "Unable to add student",
+                text: getErrorMessage(error, "Something went wrong.")
             });
+        } finally {
+            setAddLoading(false);
         }
     };
 
-    // Logout
-    const logout = () => {
-        localStorage.removeItem("token");
+    const deleteStudent = async (id) => {
+        const result = await showAlert({
+            icon: "warning",
+            title: "Delete this student?",
+            text: "This action cannot be undone.",
+            showCancelButton: true,
+            confirmButtonText: "Delete student",
+            cancelButtonText: "Cancel",
+            confirmButtonColor: "#e05c70"
+        });
 
-        setToken("");
-        setStudents([]);
-        setUsername("");
-        setPassword("");
-        setName("");
-        setCourse("");
-        setMessage("Logged out successfully");
+        if (!result.isConfirmed) return;
+
+        try {
+            setDeletingId(id);
+
+            await axios.delete(
+                `${API}/students/${id}`,
+                authConfig()
+            );
+
+            const refreshed = await fetchStudents();
+
+            if (!refreshed) return;
+
+            await showAlert({
+                icon: "success",
+                title: "Student deleted",
+                timer: 1300,
+                showConfirmButton: false
+            });
+        } catch (error) {
+            console.error("Delete student error:", error);
+
+            if ([401, 403].includes(error.response?.status)) {
+                await handleExpiredSession();
+                return;
+            }
+
+            await showAlert({
+                icon: "error",
+                title: "Delete failed",
+                text: getErrorMessage(error, "Unable to delete student.")
+            });
+        } finally {
+            setDeletingId(null);
+        }
     };
 
-    return (
-        <div className="container">
+    const logout = async () => {
+        const result = await showAlert({
+            icon: "question",
+            title: "End your session?",
+            text: "You will need to log in again to access the dashboard.",
+            showCancelButton: true,
+            confirmButtonText: "Log out",
+            cancelButtonText: "Stay",
+            confirmButtonColor: "#e05c70"
+        });
 
-            <h1>Secure Student Management</h1>
+        if (!result.isConfirmed) return;
 
-            <p className="message">{message}</p>
+        clearSession();
 
-            {!token ? (
+        await showAlert({
+            icon: "success",
+            title: "Signed out",
+            timer: 1200,
+            showConfirmButton: false
+        });
+    };
 
-                <form onSubmit={handleLogin} className="login">
+    const filteredStudents = useMemo(() => {
+        const query = search.trim().toLowerCase();
 
-                    <h2>User Login</h2>
+        if (!query) return students;
 
-                    <input
-                        type="text"
-                        placeholder="Username"
-                        value={username}
-                        onChange={(e) =>
-                            setUsername(e.target.value)
-                        }
-                        required
-                    />
+        return students.filter((student) =>
+            student.name.toLowerCase().includes(query) ||
+            student.course.toLowerCase().includes(query)
+        );
+    }, [students, search]);
 
-                    <input
-                        type="password"
-                        placeholder="Password"
-                        value={password}
-                        onChange={(e) =>
-                            setPassword(e.target.value)
-                        }
-                        required
-                    />
+    const uniqueCourses = useMemo(
+        () => new Set(students.map((student) => student.course.toLowerCase())).size,
+        [students]
+    );
 
-                    <button type="submit">
-                        Login
-                    </button>
+    const scrollToSection = (section) => {
+        document.getElementById(section)?.scrollIntoView({
+            behavior: "smooth",
+            block: "start"
+        });
+    };
 
-                </form>
+    if (!token) {
+        return (
+            <main className="auth-page">
+                <div className="auth-glow auth-glow-one" />
+                <div className="auth-glow auth-glow-two" />
 
-            ) : (
+                <section className="auth-card">
+                    <div className="brand-mark">S</div>
 
-                <div>
+                    <div className="auth-brand">
+                        <span>STUDENT</span>
+                        <span className="brand-light">OS</span>
+                    </div>
 
-                    <h2>Student Dashboard</h2>
+                    <div className="auth-heading">
+                        <span className="eyebrow">SECURE ADMINISTRATION</span>
+                        <h1>Welcome back.</h1>
+                        <p>Sign in to access your student management workspace.</p>
+                    </div>
 
-                    <p>JWT Authentication Successful!</p>
-
-                    <button onClick={logout}>
-                        Logout
-                    </button>
-
-                    <button onClick={() => fetchStudents()}>
-                        Get Students
-                    </button>
-
-                    <form
-                        onSubmit={addStudent}
-                        className="add-form"
-                    >
-
-                        <h3>Add New Student</h3>
-
+                    <form onSubmit={handleLogin} className="auth-form">
+                        <label htmlFor="username">Username</label>
                         <input
+                            id="username"
                             type="text"
-                            placeholder="Student Name"
-                            value={name}
-                            onChange={(e) =>
-                                setName(e.target.value)
-                            }
-                            required
+                            placeholder="Enter your username"
+                            value={username}
+                            onChange={(e) => setUsername(e.target.value)}
+                            autoComplete="username"
+                            disabled={loginLoading}
                         />
 
-                        <input
-                            type="text"
-                            placeholder="Course"
-                            value={course}
-                            onChange={(e) =>
-                                setCourse(e.target.value)
-                            }
-                            required
-                        />
-
-                        <div className="form-buttons">
-
-                            <button type="submit">
-                                Add Student
-                            </button>
-
+                        <label htmlFor="password">Password</label>
+                        <div className="auth-password">
+                            <input
+                                id="password"
+                                type={showPassword ? "text" : "password"}
+                                placeholder="Enter your password"
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                autoComplete="current-password"
+                                disabled={loginLoading}
+                            />
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setName("");
-                                    setCourse("");
-                                }}
+                                className="password-toggle"
+                                onClick={() => setShowPassword((prev) => !prev)}
+                                disabled={loginLoading}
                             >
-                                Clear
+                                {showPassword ? "Hide" : "Show"}
                             </button>
-
                         </div>
 
+                        <button
+                            className="primary-button auth-submit"
+                            type="submit"
+                            disabled={loginLoading}
+                        >
+                            {loginLoading ? "Authenticating..." : "Sign in"}
+                            <span>↗</span>
+                        </button>
                     </form>
 
-                    <h3>Student List</h3>
+                    <div className="auth-footer">
+                        <span className="status-dot" />
+                        Protected with JWT authentication
+                    </div>
+                </section>
 
-                    <table>
+                <p className="auth-copyright">
+                    STUDENT OS <span>•</span> MANAGEMENT CONSOLE
+                </p>
+            </main>
+        );
+    }
 
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Name</th>
-                                <th>Course</th>
-                                <th>Action</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-
-                            {students.map((student) => (
-
-                                <tr key={student.id}>
-
-                                    <td>{student.id}</td>
-
-                                    <td>{student.name}</td>
-
-                                    <td>{student.course}</td>
-
-                                    <td>
-                                        <button
-                                            onClick={() =>
-                                                deleteStudent(student.id)
-                                            }
-                                        >
-                                            Delete
-                                        </button>
-                                    </td>
-
-                                </tr>
-
-                            ))}
-
-                        </tbody>
-
-                    </table>
-
+    return (
+        <div className="app-shell">
+            <aside className="sidebar">
+                <div className="sidebar-brand">
+                    <div className="brand-mark">S</div>
+                    <div className="brand-name">
+                        STUDENT<span>OS</span>
+                    </div>
                 </div>
 
-            )}
+                <div className="sidebar-label">WORKSPACE</div>
 
+                <nav className="sidebar-nav">
+                    <button
+                        className="nav-item active"
+                        onClick={() => scrollToSection("overview")}
+                    >
+                        <span className="nav-icon">◫</span>
+                        Overview
+                    </button>
+
+                    <button
+                        className="nav-item"
+                        onClick={() => scrollToSection("students")}
+                    >
+                        <span className="nav-icon">▤</span>
+                        Students
+                        <span className="nav-count">{students.length}</span>
+                    </button>
+                </nav>
+
+                <div className="sidebar-bottom">
+                    <div className="sidebar-security">
+                        <div className="security-icon">⌑</div>
+                        <div>
+                            <strong>Secure session</strong>
+                            <span>JWT authenticated</span>
+                        </div>
+                        <span className="status-dot" />
+                    </div>
+
+                    <div className="profile-card">
+                        <div className="avatar">
+                            {(username || "A").charAt(0).toUpperCase()}
+                        </div>
+                        <div className="profile-details">
+                            <strong>{username || "Administrator"}</strong>
+                            <span>Administrator</span>
+                        </div>
+                        <button
+                            className="logout-icon"
+                            onClick={logout}
+                            title="Log out"
+                            aria-label="Log out"
+                        >
+                            ↗
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <main className="main-content">
+                <header className="topbar">
+                    <div className="breadcrumb">
+                        Workspace <span>/</span> Overview
+                    </div>
+
+                    <div className="topbar-right">
+                        <div className="live-indicator">
+                            <span className="status-dot" />
+                            System online
+                        </div>
+                        <div className="topbar-avatar">
+                            {(username || "A").charAt(0).toUpperCase()}
+                        </div>
+                    </div>
+                </header>
+
+                <div className="page-content">
+                    <section className="welcome-section" id="overview">
+                        <div>
+                            <span className="eyebrow">YOUR WORKSPACE</span>
+                            <h1>Dashboard</h1>
+                            <p>Here's what's happening with your student records.</p>
+                        </div>
+
+                        <button
+                            className="secondary-button refresh-button"
+                            onClick={() => fetchStudents()}
+                            disabled={fetchLoading}
+                        >
+                            <span className={fetchLoading ? "spin" : ""}>↻</span>
+                            {fetchLoading ? "Refreshing" : "Refresh data"}
+                        </button>
+                    </section>
+
+                    {message && (
+                        <div className="inline-message">
+                            <span>!</span>
+                            {message}
+                            <button onClick={() => setMessage("")}>×</button>
+                        </div>
+                    )}
+
+                    <section className="stats-grid">
+                        <article className="stat-card">
+                            <div className="stat-top">
+                                <span>Total students</span>
+                                <span className="stat-icon purple">♙</span>
+                            </div>
+                            <div className="stat-value">{students.length}</div>
+                            <div className="stat-caption">Registered student records</div>
+                        </article>
+
+                        <article className="stat-card">
+                            <div className="stat-top">
+                                <span>Courses</span>
+                                <span className="stat-icon blue">▤</span>
+                            </div>
+                            <div className="stat-value">{uniqueCourses}</div>
+                            <div className="stat-caption">Unique courses represented</div>
+                        </article>
+
+                        <article className="stat-card">
+                            <div className="stat-top">
+                                <span>Search results</span>
+                                <span className="stat-icon green">⌕</span>
+                            </div>
+                            <div className="stat-value">{filteredStudents.length}</div>
+                            <div className="stat-caption">Records matching your search</div>
+                        </article>
+                    </section>
+
+                    <section className="workspace-grid">
+                        <div className="panel student-panel" id="students">
+                            <div className="panel-heading">
+                                <div>
+                                    <span className="eyebrow">RECORDS</span>
+                                    <h2>Student directory</h2>
+                                    <p>Manage and review your registered students.</p>
+                                </div>
+                                <span className="record-badge">
+                                    {students.length} records
+                                </span>
+                            </div>
+
+                            <div className="table-toolbar">
+                                <div className="search-box">
+                                    <span>⌕</span>
+                                    <input
+                                        type="text"
+                                        placeholder="Search students or courses..."
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                        aria-label="Search students"
+                                    />
+                                    {search && (
+                                        <button
+                                            onClick={() => setSearch("")}
+                                            aria-label="Clear search"
+                                        >
+                                            ×
+                                        </button>
+                                    )}
+                                </div>
+                                <span className="results-label">
+                                    {filteredStudents.length} shown
+                                </span>
+                            </div>
+
+                            {filteredStudents.length === 0 ? (
+                                <div className="empty-state">
+                                    <div className="empty-icon">▤</div>
+                                    <h3>
+                                        {students.length === 0
+                                            ? "No students yet"
+                                            : "No matching records"}
+                                    </h3>
+                                    <p>
+                                        {students.length === 0
+                                            ? "Add your first student using the form."
+                                            : "Try another name or course."}
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="table-wrap">
+                                    <table className="student-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Student</th>
+                                                <th>Course</th>
+                                                <th>Record ID</th>
+                                                <th className="action-heading">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {filteredStudents.map((student) => (
+                                                <tr key={student.id}>
+                                                    <td>
+                                                        <div className="student-identity">
+                                                            <div className="student-avatar">
+                                                                {student.name.charAt(0).toUpperCase()}
+                                                            </div>
+                                                            <strong>{student.name}</strong>
+                                                        </div>
+                                                    </td>
+                                                    <td>
+                                                        <span className="course-tag">
+                                                            {student.course}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        <span className="record-id">
+                                                            #{student.id}
+                                                        </span>
+                                                    </td>
+                                                    <td className="action-cell">
+                                                        <button
+                                                            className="delete-button"
+                                                            onClick={() => deleteStudent(student.id)}
+                                                            disabled={deletingId === student.id}
+                                                        >
+                                                            {deletingId === student.id
+                                                                ? "Deleting..."
+                                                                : "Delete"}
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+
+                            <div className="table-footer">
+                                <span>
+                                    Showing {filteredStudents.length} of {students.length} students
+                                </span>
+                                <span className="footer-secure">
+                                    <span className="status-dot" />
+                                    Data protected
+                                </span>
+                            </div>
+                        </div>
+
+                        <aside className="panel add-panel">
+                            <div className="panel-heading">
+                                <div>
+                                    <span className="eyebrow">NEW ENTRY</span>
+                                    <h2>Add student</h2>
+                                    <p>Create a new student record.</p>
+                                </div>
+                                <span className="add-icon">＋</span>
+                            </div>
+
+                            <form onSubmit={addStudent} className="student-form">
+                                <label htmlFor="student-name">Full name</label>
+                                <input
+                                    id="student-name"
+                                    type="text"
+                                    placeholder="e.g. Alex Morgan"
+                                    value={name}
+                                    onChange={(e) => setName(e.target.value)}
+                                    disabled={addLoading}
+                                />
+
+                                <label htmlFor="student-course">Course</label>
+                                <input
+                                    id="student-course"
+                                    type="text"
+                                    placeholder="e.g. Computer Science"
+                                    value={course}
+                                    onChange={(e) => setCourse(e.target.value)}
+                                    disabled={addLoading}
+                                />
+
+                                <button
+                                    className="primary-button add-submit"
+                                    type="submit"
+                                    disabled={addLoading}
+                                >
+                                    {addLoading ? "Adding student..." : "Add student"}
+                                    <span>＋</span>
+                                </button>
+
+                                <button
+                                    className="clear-button"
+                                    type="button"
+                                    onClick={() => {
+                                        setName("");
+                                        setCourse("");
+                                    }}
+                                    disabled={addLoading}
+                                >
+                                    Clear form
+                                </button>
+                            </form>
+
+                            <div className="form-note">
+                                <span>ⓘ</span>
+                                Student names and courses are checked for duplicates before submission.
+                            </div>
+                        </aside>
+                    </section>
+
+                    <footer className="app-footer">
+                        <span>STUDENT OS <span className="footer-separator">/</span> MANAGEMENT CONSOLE</span>
+                        <span>Secure student management <span className="footer-dot">•</span> JWT authentication</span>
+                    </footer>
+                </div>
+            </main>
         </div>
     );
 }
