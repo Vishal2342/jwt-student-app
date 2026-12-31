@@ -31,6 +31,65 @@ function App() {
     const [deletingId, setDeletingId] = useState(null);
     const [message, setMessage] = useState("");
 
+    // Live clock
+    const [currentTime, setCurrentTime] = useState(() => new Date());
+
+    // Recent activity for the current browser session
+    const [activities, setActivities] = useState([]);
+
+    useEffect(() => {
+        const interval = setInterval(() => {
+            setCurrentTime(new Date());
+        }, 1000);
+
+        return () => clearInterval(interval);
+    }, []);
+
+    const addActivity = (type, title, detail) => {
+        const activity = {
+            id: `${Date.now()}-${Math.random()}`,
+            type,
+            title,
+            detail,
+            timestamp: new Date()
+        };
+
+        setActivities((previous) =>
+            [activity, ...previous].slice(0, 6)
+        );
+    };
+
+    const getGreeting = () => {
+        const hour = currentTime.getHours();
+
+        if (hour < 12) return "Good morning";
+        if (hour < 17) return "Good afternoon";
+        if (hour < 21) return "Good evening";
+
+        return "Good night";
+    };
+
+    const formattedDate = currentTime.toLocaleDateString("en-IN", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+    });
+
+    const formattedTime = currentTime.toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true
+    });
+
+    const getActivityTime = (timestamp) =>
+        timestamp.toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: true
+        });
+
     const getErrorMessage = (error, fallback) => {
         if (error.response) {
             return error.response.data?.message || fallback;
@@ -59,6 +118,7 @@ function App() {
         setSearch("");
         setMessage("");
         setShowPassword(false);
+        setActivities([]);
     };
 
     const handleExpiredSession = async () => {
@@ -114,7 +174,6 @@ function App() {
             fetchStudents(savedToken);
         }
 
-        // Run only when the application first loads.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -156,6 +215,12 @@ function App() {
             const fetched = await fetchStudents(receivedToken);
 
             if (!fetched) return;
+
+            addActivity(
+                "login",
+                "Administrator signed in",
+                `Welcome back, ${cleanUsername}`
+            );
 
             await showAlert({
                 icon: "success",
@@ -231,6 +296,12 @@ function App() {
 
             if (!refreshed) return;
 
+            addActivity(
+                "add",
+                "Student added",
+                `${studentName} · ${studentCourse}`
+            );
+
             await showAlert({
                 icon: "success",
                 title: "Student added",
@@ -257,6 +328,10 @@ function App() {
     };
 
     const deleteStudent = async (id) => {
+        const student = students.find(
+            (item) => String(item.id) === String(id)
+        );
+
         const result = await showAlert({
             icon: "warning",
             title: "Delete this student?",
@@ -280,6 +355,14 @@ function App() {
             const refreshed = await fetchStudents();
 
             if (!refreshed) return;
+
+            addActivity(
+                "delete",
+                "Student deleted",
+                student
+                    ? `${student.name} · ${student.course}`
+                    : `Student record #${id}`
+            );
 
             await showAlert({
                 icon: "success",
@@ -359,20 +442,15 @@ function App() {
             .slice(0, 5);
     }, [students]);
 
-    const uniqueCourses = courseBreakdown.length
-        ? new Set(
+    const uniqueCourses = useMemo(() => {
+        return new Set(
             students.map((student) =>
-                String(student.course || "Unspecified").trim().toLowerCase()
+                String(student.course || "Unspecified")
+                    .trim()
+                    .toLowerCase()
             )
-        ).size
-        : 0;
-
-    const today = new Date().toLocaleDateString("en-IN", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric"
-    });
+        ).size;
+    }, [students]);
 
     const scrollToSection = (section) => {
         document.getElementById(section)?.scrollIntoView({
@@ -529,13 +607,15 @@ function App() {
                     </div>
 
                     <div className="topbar-right">
-                        <div className="live-indicator">
+                        <div className="topbar-clock">
                             <span className="status-dot" />
-                            All systems operational
+                            <span>{formattedTime}</span>
                         </div>
+
                         <div className="topbar-avatar">
                             {(username || "A").charAt(0).toUpperCase()}
                         </div>
+
                         <button
                             className="topbar-logout"
                             onClick={logout}
@@ -552,7 +632,7 @@ function App() {
                         <div className="hero-copy">
                             <span className="eyebrow">YOUR WORKSPACE</span>
                             <h1>
-                                Good to see you,
+                                {getGreeting()},
                                 <span> {username || "Administrator"}.</span>
                             </h1>
                             <p>
@@ -561,7 +641,11 @@ function App() {
                             </p>
                             <div className="hero-meta">
                                 <span className="hero-meta-icon">◷</span>
-                                {today}
+                                {formattedDate}
+                                <span className="hero-meta-divider">•</span>
+                                <span className="hero-live-time">
+                                    {formattedTime}
+                                </span>
                             </div>
                         </div>
 
@@ -579,6 +663,7 @@ function App() {
                                 {fetchLoading ? "Refreshing" : "Refresh data"}
                             </button>
                         </div>
+
                         <div className="hero-decoration">S</div>
                     </section>
 
@@ -634,7 +719,9 @@ function App() {
                                 <span>Search results</span>
                                 <span className="stat-icon green">⌕</span>
                             </div>
-                            <div className="stat-value">{filteredStudents.length}</div>
+                            <div className="stat-value">
+                                {filteredStudents.length}
+                            </div>
                             <div className="stat-bottom">
                                 <span className="stat-caption">
                                     Matching student records
@@ -651,7 +738,10 @@ function App() {
                                 <div>
                                     <span className="eyebrow">ACADEMIC OVERVIEW</span>
                                     <h2>Course distribution</h2>
-                                    <p>How student records are spread across courses.</p>
+                                    <p>
+                                        Live breakdown of student enrolment
+                                        across your courses.
+                                    </p>
                                 </div>
                                 <span className="panel-icon">◉</span>
                             </div>
@@ -659,21 +749,39 @@ function App() {
                             {courseBreakdown.length > 0 ? (
                                 <div className="course-breakdown">
                                     {courseBreakdown.map((item, index) => (
-                                        <div className="course-row" key={item.label}>
+                                        <div
+                                            className="course-row"
+                                            key={item.label}
+                                        >
                                             <div className="course-row-top">
                                                 <div className="course-label">
-                                                    <span className={`course-dot course-dot-${index + 1}`} />
+                                                    <span
+                                                        className={`course-dot course-dot-${index + 1}`}
+                                                    />
                                                     <strong>{item.label}</strong>
                                                 </div>
                                                 <span className="course-count">
                                                     {item.count}
-                                                    <span> / {students.length}</span>
+                                                    <span>
+                                                        {" "} / {students.length}
+                                                        {" "}· {item.percentage}%
+                                                    </span>
                                                 </span>
                                             </div>
-                                            <div className="course-track">
+
+                                            <div
+                                                className="course-track"
+                                                role="progressbar"
+                                                aria-label={`${item.label} distribution`}
+                                                aria-valuenow={item.percentage}
+                                                aria-valuemin="0"
+                                                aria-valuemax="100"
+                                            >
                                                 <div
                                                     className={`course-fill course-fill-${index + 1}`}
-                                                    style={{ width: `${item.percentage}%` }}
+                                                    style={{
+                                                        width: `${item.percentage}%`
+                                                    }}
                                                 />
                                             </div>
                                         </div>
@@ -683,39 +791,79 @@ function App() {
                                 <div className="distribution-empty">
                                     <span>◉</span>
                                     <strong>No course data yet</strong>
-                                    <p>Add student records to see the distribution.</p>
+                                    <p>
+                                        Add student records to see the
+                                        distribution.
+                                    </p>
                                 </div>
                             )}
+
+                            <div className="distribution-footer">
+                                <span>
+                                    Showing top {courseBreakdown.length} courses
+                                </span>
+                                <span>
+                                    {students.length} total enrolments
+                                </span>
+                            </div>
                         </article>
 
-                        <article className="panel quick-panel">
+                        <article className="panel activity-panel">
                             <div className="panel-heading">
                                 <div>
-                                    <span className="eyebrow">QUICK ACTION</span>
-                                    <h2>Build your directory</h2>
-                                    <p>Keep your student records organised.</p>
+                                    <span className="eyebrow">WORKSPACE LOG</span>
+                                    <h2>Recent activity</h2>
+                                    <p>
+                                        The latest actions in this session.
+                                    </p>
                                 </div>
-                                <span className="panel-icon">✳</span>
+                                <span className="panel-icon">◷</span>
                             </div>
 
-                            <div className="quick-stat">
-                                <div className="quick-stat-number">
-                                    {students.length.toString().padStart(2, "0")}
-                                </div>
-                                <div>
-                                    <strong>Student records</strong>
-                                    <span>Currently in your directory</span>
-                                </div>
-                            </div>
+                            {activities.length > 0 ? (
+                                <div className="activity-list">
+                                    {activities.map((activity) => (
+                                        <div
+                                            className="activity-item"
+                                            key={activity.id}
+                                        >
+                                            <div
+                                                className={`activity-icon activity-${activity.type}`}
+                                            >
+                                                {activity.type === "login"
+                                                    ? "↗"
+                                                    : activity.type === "add"
+                                                        ? "+"
+                                                        : "−"}
+                                            </div>
 
-                            <button
-                                className="quick-action-button"
-                                onClick={() => scrollToSection("add-student")}
-                            >
-                                <span>＋</span>
-                                Add a new student
-                                <span className="quick-arrow">↗</span>
-                            </button>
+                                            <div className="activity-content">
+                                                <strong>{activity.title}</strong>
+                                                <span>{activity.detail}</span>
+                                                <time>
+                                                    {getActivityTime(
+                                                        activity.timestamp
+                                                    )}
+                                                </time>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="activity-empty">
+                                    <span>◷</span>
+                                    <strong>No activity yet</strong>
+                                    <p>
+                                        Add or delete a student to see activity
+                                        appear here.
+                                    </p>
+                                </div>
+                            )}
+
+                            <div className="activity-footer">
+                                <span className="status-dot" />
+                                Session activity tracking
+                            </div>
                         </article>
                     </section>
 
@@ -735,7 +883,9 @@ function App() {
                                 <div>
                                     <span className="eyebrow">STUDENT DATABASE</span>
                                     <h2>Student directory</h2>
-                                    <p>Manage and review your registered students.</p>
+                                    <p>
+                                        Manage and review your registered students.
+                                    </p>
                                 </div>
                                 <span className="record-badge">
                                     {students.length} records
@@ -749,7 +899,9 @@ function App() {
                                         type="text"
                                         placeholder="Search by student or course..."
                                         value={search}
-                                        onChange={(e) => setSearch(e.target.value)}
+                                        onChange={(e) =>
+                                            setSearch(e.target.value)
+                                        }
                                         aria-label="Search students"
                                     />
                                     {search && (
@@ -788,7 +940,9 @@ function App() {
                                                 <th>Student</th>
                                                 <th>Course</th>
                                                 <th>Record ID</th>
-                                                <th className="action-heading">Action</th>
+                                                <th className="action-heading">
+                                                    Action
+                                                </th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -797,11 +951,15 @@ function App() {
                                                     <td>
                                                         <div className="student-identity">
                                                             <div className="student-avatar">
-                                                                {String(student.name || "?")
+                                                                {String(
+                                                                    student.name || "?"
+                                                                )
                                                                     .charAt(0)
                                                                     .toUpperCase()}
                                                             </div>
-                                                            <strong>{student.name}</strong>
+                                                            <strong>
+                                                                {student.name}
+                                                            </strong>
                                                         </div>
                                                     </td>
                                                     <td>
@@ -817,8 +975,14 @@ function App() {
                                                     <td className="action-cell">
                                                         <button
                                                             className="delete-button"
-                                                            onClick={() => deleteStudent(student.id)}
-                                                            disabled={deletingId === student.id}
+                                                            onClick={() =>
+                                                                deleteStudent(
+                                                                    student.id
+                                                                )
+                                                            }
+                                                            disabled={
+                                                                deletingId === student.id
+                                                            }
                                                         >
                                                             {deletingId === student.id
                                                                 ? "Deleting..."
@@ -834,7 +998,8 @@ function App() {
 
                             <div className="table-footer">
                                 <span>
-                                    Showing {filteredStudents.length} of {students.length} students
+                                    Showing {filteredStudents.length} of{" "}
+                                    {students.length} students
                                 </span>
                                 <span className="footer-secure">
                                     <span className="status-dot" />
@@ -853,7 +1018,10 @@ function App() {
                                 <span className="add-icon">＋</span>
                             </div>
 
-                            <form onSubmit={addStudent} className="student-form">
+                            <form
+                                onSubmit={addStudent}
+                                className="student-form"
+                            >
                                 <label htmlFor="student-name">Full name</label>
                                 <input
                                     id="student-name"
@@ -879,7 +1047,9 @@ function App() {
                                     type="submit"
                                     disabled={addLoading}
                                 >
-                                    {addLoading ? "Adding student..." : "Create record"}
+                                    {addLoading
+                                        ? "Adding student..."
+                                        : "Create record"}
                                     <span>＋</span>
                                 </button>
 
@@ -898,7 +1068,8 @@ function App() {
 
                             <div className="form-note">
                                 <span>ⓘ</span>
-                                Duplicate names within the same course are checked before submission.
+                                Duplicate names within the same course are
+                                checked before submission.
                             </div>
                         </aside>
                     </section>
